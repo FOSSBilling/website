@@ -117,7 +117,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: write
-    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@2c16d23935a63d7a9a6d948c85dccc9cd91bc281 # main
+    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@430995d590c2b1166a64c0b2e8c14f7f5f3623fb # main
     with:
       operation: deploy
       mode: preview
@@ -141,7 +141,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@2c16d23935a63d7a9a6d948c85dccc9cd91bc281 # main
+    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@430995d590c2b1166a64c0b2e8c14f7f5f3623fb # main
     with:
       operation: deploy
       mode: production
