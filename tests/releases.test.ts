@@ -31,6 +31,122 @@ function mockReleases(...releases: ReleasePayload[]) {
     });
 }
 
+const maxMetadataBytes = 1024 * 1024;
+const maxReleaseEntries = 256;
+const stableRelease = fixture(`${github}/FOSSBilling.zip`);
+const expectedStableRelease = {
+  ...stableRelease,
+  released_on: new Date(stableRelease.released_on),
+};
+
+test('cancels an oversized declared body before reading it', async (t) => {
+  const logError = t.mock.method(console, 'error', () => {});
+  const pull = t.mock.fn((controller: ReadableByteStreamController) => {
+    controller.error(new Error('unexpected read'));
+  });
+  const cancel = t.mock.fn();
+  const body = new ReadableStream({
+    type: 'bytes',
+    pull,
+    cancel,
+  });
+  globalThis.fetch = async () =>
+    new Response(body, {
+      headers: { 'Content-Length': String(maxMetadataBytes + 1) },
+    });
+
+  assert.equal(await getLatestStableRelease(), null);
+  assert.equal(pull.mock.callCount(), 0);
+  assert.equal(cancel.mock.callCount(), 1);
+  assert.match(String(logError.mock.calls[0].arguments[1]), /byte limit/);
+});
+
+function releaseBodyAtByteLimit(): string {
+  const json = JSON.stringify({
+    error_code: 0,
+    result: { stable: stableRelease },
+    note: 'café',
+  });
+  return json + ' '.repeat(maxMetadataBytes - Buffer.byteLength(json));
+}
+
+test('accepts a release response at the exact decoded-byte limit', async () => {
+  globalThis.fetch = async () => new Response(releaseBodyAtByteLimit());
+
+  assert.deepEqual(await getLatestStableRelease(), expectedStableRelease);
+});
+
+for (const declaredLength of [undefined, '1']) {
+  const lengthDescription = declaredLength ? 'an understated' : 'no';
+  test(`cancels a chunked body one byte over the limit with ${lengthDescription} Content-Length`, async (t) => {
+    const logError = t.mock.method(console, 'error', () => {});
+    const chunks = [
+      new TextEncoder().encode(releaseBodyAtByteLimit()),
+      new Uint8Array([0x20]),
+    ];
+    const cancel = t.mock.fn();
+    const body = new ReadableStream({
+      type: 'bytes',
+      pull(controller) {
+        const chunk = chunks.shift();
+        assert.ok(chunk, 'read past the byte limit');
+        controller.enqueue(chunk);
+      },
+      cancel,
+    });
+    globalThis.fetch = async () =>
+      new Response(body, {
+        headers: declaredLength ? { 'Content-Length': declaredLength } : {},
+      });
+
+    assert.equal(await getLatestStableRelease(), null);
+    assert.equal(cancel.mock.callCount(), 1);
+    assert.match(String(logError.mock.calls[0].arguments[1]), /byte limit/);
+  });
+}
+
+test('accepts the maximum release count and rejects one additional entry', async (t) => {
+  const logError = t.mock.method(console, 'error', () => {});
+  const releases = Array.from(
+    { length: maxReleaseEntries },
+    () => stableRelease,
+  );
+  mockReleases(...releases);
+  assert.deepEqual(await getLatestStableRelease(), expectedStableRelease);
+
+  mockReleases(...releases, fixture('invalid URL'));
+  assert.equal(await getLatestStableRelease(), null);
+  assert.match(
+    String(logError.mock.calls[0].arguments[1]),
+    /release entry limit/,
+  );
+});
+
+const longVersion = '9'.repeat(65);
+const overlongFields = {
+  version: {
+    version: longVersion,
+    download_url: `https://github.com/FOSSBilling/FOSSBilling/releases/download/${longVersion}/FOSSBilling.zip`,
+  },
+  released_on: { released_on: `2026-02-01T00:00:00.${'0'.repeat(44)}Z` },
+  minimum_php_version: { minimum_php_version: '8'.repeat(33) },
+  download_url: { download_url: `${github}/${'a'.repeat(256)}.zip` },
+};
+
+for (const [field, overrides] of Object.entries(overlongFields)) {
+  test(`skips releases with an overlong ${field}`, async () => {
+    mockReleases(
+      fixture(stableRelease.download_url, {
+        released_on: '2026-02-01',
+        ...overrides,
+      }),
+      stableRelease,
+    );
+
+    assert.deepEqual(await getLatestStableRelease(), expectedStableRelease);
+  });
+}
+
 for (const url of [
   `${github}/FOSSBilling.zip`,
   `${github}/FOSSBilling-${version}.zip`,

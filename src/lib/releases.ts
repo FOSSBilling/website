@@ -12,6 +12,14 @@ type Release = Omit<ReleasePayload, 'released_on'> & { released_on: Date };
 export const releaseNotesUrl =
   'https://github.com/FOSSBilling/FOSSBilling/releases/latest';
 
+// The feed includes changelogs as well as the metadata displayed on the site.
+const MAX_RELEASE_METADATA_BYTES = 1024 * 1024;
+const MAX_RELEASE_ENTRIES = 256;
+const MAX_VERSION_LENGTH = 64;
+const MAX_RELEASE_DATE_LENGTH = 64;
+const MAX_PHP_VERSION_LENGTH = 32;
+const MAX_DOWNLOAD_URL_LENGTH = 256;
+
 function isValidDownloadUrl(url: string, version: string): boolean {
   // Bind the raw navigation target to this release's official artifact.
   // A URL-safe tag prevents separators and URL syntax from entering the path.
@@ -36,9 +44,13 @@ function isReleasePayload(value: unknown): value is ReleasePayload {
   const release = value as Partial<ReleasePayload>;
   return (
     typeof release.version === 'string' &&
+    release.version.length <= MAX_VERSION_LENGTH &&
     typeof release.released_on === 'string' &&
+    release.released_on.length <= MAX_RELEASE_DATE_LENGTH &&
     typeof release.minimum_php_version === 'string' &&
+    release.minimum_php_version.length <= MAX_PHP_VERSION_LENGTH &&
     typeof release.download_url === 'string' &&
+    release.download_url.length <= MAX_DOWNLOAD_URL_LENGTH &&
     typeof release.size_bytes === 'number' &&
     Number.isFinite(release.size_bytes) &&
     release.size_bytes >= 0 &&
@@ -64,6 +76,46 @@ function parseReleaseDate(value: string): Date | null {
   return Number.isFinite(date.getTime()) ? date : null;
 }
 
+async function readReleaseMetadata(response: Response): Promise<unknown> {
+  const body = response.body;
+  if (
+    Number(response.headers.get('Content-Length')) > MAX_RELEASE_METADATA_BYTES
+  ) {
+    void body?.cancel().catch(() => {});
+    throw new Error('API release metadata exceeds the byte limit');
+  }
+  if (!body) throw new Error('API returned an empty response');
+
+  const bytes = new Uint8Array(MAX_RELEASE_METADATA_BYTES);
+  let bytesRead = 0;
+  let readBuffer = new Uint8Array(16 * 1024);
+  const reader = body.getReader({ mode: 'byob' });
+
+  try {
+    while (true) {
+      // Read at most one extra decoded byte to distinguish the limit from EOF.
+      const remaining = MAX_RELEASE_METADATA_BYTES - bytesRead;
+      const { done, value } = await reader.read(
+        readBuffer.subarray(0, remaining + 1),
+      );
+      if (done) break;
+      if (value.byteLength > remaining) {
+        void reader.cancel().catch(() => {});
+        throw new Error('API release metadata exceeds the byte limit');
+      }
+
+      bytes.set(value, bytesRead);
+      bytesRead += value.byteLength;
+      // BYOB reads transfer the backing buffer to the returned view.
+      readBuffer = new Uint8Array(value.buffer);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return JSON.parse(new TextDecoder().decode(bytes.subarray(0, bytesRead)));
+}
+
 export async function getLatestStableRelease(): Promise<Release | null> {
   try {
     const response = await fetch('https://api.fossbilling.net/versions/v1', {
@@ -82,7 +134,7 @@ export async function getLatestStableRelease(): Promise<Release | null> {
       throw new Error(`HTTP ${response.status}`);
     }
 
-    const data: unknown = await response.json();
+    const data = await readReleaseMetadata(response);
 
     if (
       !data ||
@@ -106,9 +158,18 @@ export async function getLatestStableRelease(): Promise<Release | null> {
       throw new Error('API returned an invalid release list');
     }
 
+    const entries = data.result as Record<string, unknown>;
+    let entryCount = 0;
     let release: Release | null = null;
 
-    for (const candidate of Object.values(data.result)) {
+    for (const key in entries) {
+      if (!Object.hasOwn(entries, key)) continue;
+      entryCount += 1;
+      if (entryCount > MAX_RELEASE_ENTRIES) {
+        throw new Error('API release metadata exceeds the release entry limit');
+      }
+
+      const candidate = entries[key];
       if (!isReleasePayload(candidate) || candidate.is_prerelease) continue;
 
       const date = parseReleaseDate(candidate.released_on);
