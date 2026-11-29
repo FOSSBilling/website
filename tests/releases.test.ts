@@ -76,6 +76,18 @@ test('accepts a release response at the exact decoded-byte limit', async () => {
   assert.deepEqual(await getLatestStableRelease(), expectedStableRelease);
 });
 
+test('uses the decoded byte count when Content-Length describes an encoded body', async () => {
+  globalThis.fetch = async () =>
+    new Response(releaseBodyAtByteLimit(), {
+      headers: {
+        'Content-Encoding': 'gzip',
+        'Content-Length': String(maxMetadataBytes + 1),
+      },
+    });
+
+  assert.deepEqual(await getLatestStableRelease(), expectedStableRelease);
+});
+
 for (const declaredLength of [undefined, '1']) {
   const lengthDescription = declaredLength ? 'an understated' : 'no';
   test(`cancels a chunked body one byte over the limit with ${lengthDescription} Content-Length`, async (t) => {
@@ -130,7 +142,6 @@ const overlongFields = {
   },
   released_on: { released_on: `2026-02-01T00:00:00.${'0'.repeat(44)}Z` },
   minimum_php_version: { minimum_php_version: '8'.repeat(33) },
-  download_url: { download_url: `${github}/${'a'.repeat(256)}.zip` },
 };
 
 for (const [field, overrides] of Object.entries(overlongFields)) {

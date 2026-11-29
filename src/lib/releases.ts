@@ -14,10 +14,12 @@ export const releaseNotesUrl =
 
 // The feed includes changelogs as well as the metadata displayed on the site.
 const MAX_RELEASE_METADATA_BYTES = 1024 * 1024;
+const RELEASE_READ_CHUNK_BYTES = 16 * 1024;
 const MAX_RELEASE_ENTRIES = 256;
 const MAX_VERSION_LENGTH = 64;
 const MAX_RELEASE_DATE_LENGTH = 64;
 const MAX_PHP_VERSION_LENGTH = 32;
+// The exact URL allowlist and version limit also bound valid URLs.
 const MAX_DOWNLOAD_URL_LENGTH = 256;
 
 function isValidDownloadUrl(url: string, version: string): boolean {
@@ -78,7 +80,10 @@ function parseReleaseDate(value: string): Date | null {
 
 async function readReleaseMetadata(response: Response): Promise<unknown> {
   const body = response.body;
+  const encoding = response.headers.get('Content-Encoding')?.toLowerCase();
+  // Content-Length can describe the encoded body while Fetch exposes decoded bytes.
   if (
+    (encoding === undefined || encoding === 'identity') &&
     Number(response.headers.get('Content-Length')) > MAX_RELEASE_METADATA_BYTES
   ) {
     void body?.cancel().catch(() => {});
@@ -86,9 +91,9 @@ async function readReleaseMetadata(response: Response): Promise<unknown> {
   }
   if (!body) throw new Error('API returned an empty response');
 
-  const bytes = new Uint8Array(MAX_RELEASE_METADATA_BYTES);
+  let bytes = new Uint8Array(RELEASE_READ_CHUNK_BYTES);
   let bytesRead = 0;
-  let readBuffer = new Uint8Array(16 * 1024);
+  let readBuffer = new Uint8Array(RELEASE_READ_CHUNK_BYTES);
   const reader = body.getReader({ mode: 'byob' });
 
   try {
@@ -104,8 +109,19 @@ async function readReleaseMetadata(response: Response): Promise<unknown> {
         throw new Error('API release metadata exceeds the byte limit');
       }
 
+      const nextLength = bytesRead + value.byteLength;
+      if (nextLength > bytes.byteLength) {
+        const expanded = new Uint8Array(
+          Math.min(
+            MAX_RELEASE_METADATA_BYTES,
+            Math.max(nextLength, bytes.byteLength * 2),
+          ),
+        );
+        expanded.set(bytes.subarray(0, bytesRead));
+        bytes = expanded;
+      }
       bytes.set(value, bytesRead);
-      bytesRead += value.byteLength;
+      bytesRead = nextLength;
       // BYOB reads transfer the backing buffer to the returned view.
       readBuffer = new Uint8Array(value.buffer);
     }
