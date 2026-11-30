@@ -1,3 +1,6 @@
+import { describeGitHubFailure, getGitHubHeaders } from './github.ts';
+import type { GitHubAppEnv } from './github.ts';
+
 export interface ReleasePayload {
   version: string;
   released_on: string;
@@ -128,7 +131,7 @@ async function readReleaseMetadata(response: Response): Promise<unknown> {
   return JSON.parse(new TextDecoder().decode(bytes.subarray(0, bytesRead)));
 }
 
-export async function getGitHubLatestStableRelease(): Promise<{
+export async function getGitHubLatestStableRelease(env: GitHubAppEnv): Promise<{
   version: string;
   downloadUrl: string | null;
 } | null> {
@@ -137,16 +140,19 @@ export async function getGitHubLatestStableRelease(): Promise<{
     const response = await fetch(
       'https://api.github.com/repos/FOSSBilling/FOSSBilling/releases/latest',
       {
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'fossbilling-website',
-        },
+        headers: await getGitHubHeaders(env, 'contents'),
         redirect: 'manual',
         signal: AbortSignal.timeout(5000),
         cf: { cacheTtlByStatus: { '200': 60, '300-599': -1 } },
       },
     );
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) {
+      console.error(
+        'Error fetching latest GitHub release:',
+        `HTTP ${response.status}`,
+      );
+      return null;
+    }
 
     const data = await readReleaseMetadata(response);
     if (
@@ -162,7 +168,8 @@ export async function getGitHubLatestStableRelease(): Promise<{
       !('assets' in data) ||
       !Array.isArray(data.assets)
     ) {
-      throw new Error('GitHub returned an invalid stable release');
+      console.error('GitHub returned an invalid stable release');
+      return null;
     }
 
     const assets: unknown[] = data.assets;
@@ -177,13 +184,18 @@ export async function getGitHubLatestStableRelease(): Promise<{
     );
     return { version: data.tag_name, downloadUrl: downloadUrl ?? null };
   } catch (error) {
-    console.error('Error fetching latest GitHub release:', error);
+    console.error(
+      'Error fetching latest GitHub release:',
+      describeGitHubFailure(error),
+    );
     return null;
   }
 }
 
-export async function getLatestStableRelease(): Promise<Release | null> {
-  const latest = await getGitHubLatestStableRelease();
+export async function getLatestStableRelease(
+  env: GitHubAppEnv,
+): Promise<Release | null> {
+  const latest = await getGitHubLatestStableRelease(env);
   if (!latest) return null;
 
   try {

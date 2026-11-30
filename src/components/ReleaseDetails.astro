@@ -3,7 +3,8 @@ import { Calendar, HardDrive } from '@lucide/astro';
 import { formatDate, formatBytes } from '@/lib/format';
 import { getLatestStableRelease } from '@/lib/releases';
 
-const release = await getLatestStableRelease();
+const { env } = await import('cloudflare:workers');
+const release = await getLatestStableRelease(env);
 ---
 
 {release && (

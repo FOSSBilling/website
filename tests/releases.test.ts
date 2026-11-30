@@ -6,7 +6,7 @@ import {
   getLatestStableRelease,
 } from '../src/lib/releases.ts';
 import type { ReleasePayload } from '../src/lib/releases.ts';
-import { GET as redirectToStable } from '../src/pages/downloads/stable.ts';
+import { redirectToStableDownload } from '../src/pages/downloads/stable.ts';
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -86,7 +86,7 @@ test('cancels an oversized declared body before reading it', async (t) => {
       }),
   );
 
-  assert.equal(await getLatestStableRelease(), null);
+  assert.equal(await getLatestStableRelease({}), null);
   assert.equal(pull.mock.callCount(), 0);
   assert.equal(cancel.mock.callCount(), 1);
   assert.match(String(logError.mock.calls[0].arguments[1]), /byte limit/);
@@ -104,7 +104,7 @@ function releaseBodyAtByteLimit(): string {
 test('accepts a release response at the exact decoded-byte limit', async () => {
   mockReleaseFetch(() => new Response(releaseBodyAtByteLimit()));
 
-  assert.deepEqual(await getLatestStableRelease(), expectedStableRelease);
+  assert.deepEqual(await getLatestStableRelease({}), expectedStableRelease);
 });
 
 test('uses the decoded byte count when Content-Length describes an encoded body', async () => {
@@ -118,7 +118,7 @@ test('uses the decoded byte count when Content-Length describes an encoded body'
       }),
   );
 
-  assert.deepEqual(await getLatestStableRelease(), expectedStableRelease);
+  assert.deepEqual(await getLatestStableRelease({}), expectedStableRelease);
 });
 
 for (const declaredLength of [undefined, '1']) {
@@ -146,7 +146,7 @@ for (const declaredLength of [undefined, '1']) {
         }),
     );
 
-    assert.equal(await getLatestStableRelease(), null);
+    assert.equal(await getLatestStableRelease({}), null);
     assert.equal(cancel.mock.callCount(), 1);
     assert.match(String(logError.mock.calls[0].arguments[1]), /byte limit/);
   });
@@ -160,7 +160,7 @@ const overlongFields = {
 for (const [field, overrides] of Object.entries(overlongFields)) {
   test(`rejects release details with an overlong ${field}`, async () => {
     mockReleaseDetails({ ...stableRelease, ...overrides });
-    assert.equal(await getLatestStableRelease(), null);
+    assert.equal(await getLatestStableRelease({}), null);
   });
 }
 
@@ -172,7 +172,7 @@ for (const url of [
   test(`accepts official release asset: ${url}`, async () => {
     const release = fixture(url);
     mockReleaseDetails(release);
-    assert.deepEqual(await getLatestStableRelease(), {
+    assert.deepEqual(await getLatestStableRelease({}), {
       ...release,
       released_on: new Date(release.released_on),
     });
@@ -207,13 +207,13 @@ for (const url of [
 ]) {
   test(`rejects untrusted release asset: ${JSON.stringify(url)}`, async () => {
     mockReleaseDetails(fixture(url));
-    assert.equal(await getLatestStableRelease(), null);
+    assert.equal(await getLatestStableRelease({}), null);
   });
 }
 
 test('rejects matching release details marked as a prerelease', async () => {
   mockReleaseDetails({ ...stableRelease, is_prerelease: true });
-  assert.equal(await getLatestStableRelease(), null);
+  assert.equal(await getLatestStableRelease({}), null);
 });
 
 for (const unsafeVersion of [
@@ -235,7 +235,7 @@ for (const unsafeVersion of [
         `https://github.com/FOSSBilling/FOSSBilling/releases/download/${unsafeVersion}/FOSSBilling.zip`,
       ),
     );
-    assert.equal(await getLatestStableRelease(), null);
+    assert.equal(await getLatestStableRelease({}), null);
     assert.equal(details.mock.callCount(), 0);
   });
 }
@@ -244,7 +244,7 @@ test('logs API errors and returns no release', async (t) => {
   const logError = t.mock.method(console, 'error', () => {});
   mockReleaseFetch(() => Response.json({ error_code: 7, result: null }));
 
-  assert.equal(await getLatestStableRelease(), null);
+  assert.equal(await getLatestStableRelease({}), null);
   assert.equal(logError.mock.callCount(), 1);
   assert.match(
     String(logError.mock.calls[0].arguments[1]),
@@ -257,13 +257,13 @@ test('rejects impossible calendar dates and formats valid dates in UTC', async (
     ...stableRelease,
     released_on: '2024-02-29T23:30:00-01:00',
   });
-  const release = await getLatestStableRelease();
+  const release = await getLatestStableRelease({});
   assert.ok(release);
   assert.equal(formatDate(release.released_on), '1 March 2024');
 
   for (const released_on of ['2024-02-31', '2024-02-31T12:00:00Z']) {
     mockReleaseDetails({ ...stableRelease, released_on });
-    assert.equal(await getLatestStableRelease(), null);
+    assert.equal(await getLatestStableRelease({}), null);
   }
 });
 
@@ -281,13 +281,13 @@ test('keeps the latest redirect on GitHub and rejects future-dated details for a
   mockReleaseFetch(details, () =>
     githubRelease(current.version, current.download_url),
   );
-  const response = await redirectToStable();
+  const response = await redirectToStableDownload({});
 
   assert.equal(response.status, 302);
   assert.equal(response.headers.get('Location'), current.download_url);
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
   assert.equal(details.mock.callCount(), 0);
-  assert.equal(await getLatestStableRelease(), null);
+  assert.equal(await getLatestStableRelease({}), null);
   assert.deepEqual(
     details.mock.calls.map((call) => call.arguments),
     [[`${versionsApi}/${current.version}`]],
@@ -302,7 +302,7 @@ test('requests and returns details for the tag selected by GitHub', async () => 
     },
     () => githubRelease(current.version, current.download_url),
   );
-  assert.deepEqual(await getLatestStableRelease(), {
+  assert.deepEqual(await getLatestStableRelease({}), {
     ...current,
     released_on: new Date(current.released_on),
   });
@@ -313,13 +313,13 @@ test('resolves the banner version and the unversioned asset independently of rel
   const details = t.mock.fn(() => new Response(null, { status: 503 }));
   mockReleaseFetch(details);
 
-  assert.equal((await getGitHubLatestStableRelease())?.version, version);
-  const response = await redirectToStable();
+  assert.equal((await getGitHubLatestStableRelease({}))?.version, version);
+  const response = await redirectToStableDownload({});
 
   assert.equal(response.status, 302);
   assert.equal(response.headers.get('Location'), `${github}/FOSSBilling.zip`);
   assert.equal(details.mock.callCount(), 0);
-  assert.equal(await getLatestStableRelease(), null);
+  assert.equal(await getLatestStableRelease({}), null);
   assert.equal(details.mock.callCount(), 1);
 });
 
@@ -329,7 +329,7 @@ test('redirects to the GitHub release page when the independent lookup fails', a
     () => releaseDetails(current),
     () => new Response(null, { status: 503 }),
   );
-  const response = await redirectToStable();
+  const response = await redirectToStableDownload({});
 
   assert.equal(response.status, 302);
   assert.equal(response.headers.get('Location'), githubLatestPage);
@@ -349,7 +349,7 @@ test('falls back when GitHub has no allowed asset bound to the latest tag', asyn
         ),
       ),
   );
-  const response = await redirectToStable();
+  const response = await redirectToStableDownload({});
 
   assert.equal(response.status, 302);
   assert.equal(response.headers.get('Location'), githubLatestPage);

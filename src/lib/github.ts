@@ -1,12 +1,15 @@
+import { createPrivateKey } from 'node:crypto';
 import { createAppAuth } from '@octokit/auth-app';
 import { request } from '@octokit/request';
 
-type GitHubAppEnv = Pick<
+export type GitHubAppEnv = Pick<
   Cloudflare.Env,
   | 'GITHUB_APP_CLIENT_ID'
   | 'GITHUB_APP_INSTALLATION_ID'
   | 'GITHUB_APP_PRIVATE_KEY'
 >;
+
+type GitHubReadPermission = 'metadata' | 'contents';
 
 const repository = 'FOSSBilling';
 const tokenRetryDelayMs = 30_000;
@@ -29,12 +32,12 @@ let cached:
       clientId: string;
       installationId: string;
       privateKey: string;
-      authenticate: ReturnType<typeof createAppAuth>;
-      retryAfter: number;
+      authenticate?: ReturnType<typeof createAppAuth>;
+      retryAfter: Record<GitHubReadPermission, number>;
     }
   | undefined;
 
-function describeGitHubFailure(error: unknown): string {
+export function describeGitHubFailure(error: unknown): string {
   // SDK errors can carry the request and response, including credentials.
   const cause = error instanceof Error ? (error.cause ?? error) : error;
   if (
@@ -60,6 +63,7 @@ function describeGitHubFailure(error: unknown): string {
 
 async function getInstallationToken(
   env: GitHubAppEnv,
+  permission: GitHubReadPermission,
 ): Promise<string | undefined> {
   const {
     GITHUB_APP_CLIENT_ID: clientId,
@@ -87,28 +91,34 @@ async function getInstallationToken(
       clientId,
       installationId,
       privateKey,
-      authenticate: createAppAuth({
-        appId: clientId,
-        installationId,
-        privateKey,
-        request: appRequest,
-      }),
-      retryAfter: 0,
+      retryAfter: { metadata: 0, contents: 0 },
     };
   }
   const app = cached;
-  if (app.retryAfter > Date.now()) return;
+  if (app.retryAfter[permission] > Date.now()) return;
 
   try {
+    if (!app.authenticate) {
+      // Octokit's Worker build needs PKCS#8, and GitHub also issues PKCS#1 PEMs.
+      const signingKey = createPrivateKey(
+        privateKey.replaceAll('\\n', '\n'),
+      ).export({ format: 'pem', type: 'pkcs8' });
+      app.authenticate = createAppAuth({
+        appId: clientId,
+        installationId,
+        privateKey: signingKey,
+        request: appRequest,
+      });
+    }
     const { token } = await app.authenticate({
       type: 'installation',
       repositoryNames: [repository],
-      permissions: { metadata: 'read' },
+      permissions: { [permission]: 'read' },
     });
     return token;
   } catch (error) {
-    if (app.retryAfter <= Date.now()) {
-      app.retryAfter = Date.now() + tokenRetryDelayMs;
+    if (app.retryAfter[permission] <= Date.now()) {
+      app.retryAfter[permission] = Date.now() + tokenRetryDelayMs;
       console.warn(
         'GitHub App authentication failed',
         describeGitHubFailure(error),
@@ -117,18 +127,22 @@ async function getInstallationToken(
   }
 }
 
+export async function getGitHubHeaders(
+  env: GitHubAppEnv,
+  permission: GitHubReadPermission,
+) {
+  const token = await getInstallationToken(env, permission);
+  return token ? { ...headers, Authorization: `Bearer ${token}` } : headers;
+}
+
 export async function getGitHubStarCount(
   env: GitHubAppEnv,
 ): Promise<number | null> {
-  const token = await getInstallationToken(env);
-
   try {
     const res = await fetch(
       `https://api.github.com/repos/FOSSBilling/${repository}`,
       {
-        headers: token
-          ? { ...headers, Authorization: `Bearer ${token}` }
-          : headers,
+        headers: await getGitHubHeaders(env, 'metadata'),
         signal: AbortSignal.timeout(5000),
         cf: {
           cacheTtl: 300,
