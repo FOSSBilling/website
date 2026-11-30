@@ -22,7 +22,7 @@ jobs:
     permissions:
       actions: read
       pull-requests: write
-    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-preview-comment.yml@430995d590c2b1166a64c0b2e8c14f7f5f3623fb # main
+    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-preview-comment.yml@fbced38ae85b6b1ec07b8c225eeb4aa195535c2a # main
     with:
       build-workflow: ci-cd.yml
 
@@ -39,7 +39,7 @@ jobs:
     # Share the branch's push CI group so cleanup waits for its preview deployment.
     concurrency:
       group: CI/CD-push-refs/heads/${{ github.event.pull_request.head.ref || github.event.ref }}
-    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@430995d590c2b1166a64c0b2e8c14f7f5f3623fb # main
+    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-workers.yml@fbced38ae85b6b1ec07b8c225eeb4aa195535c2a # main
     with:
       operation: delete-preview
       worker-name: ${{ github.event.repository.name }}
@@ -55,7 +55,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: write
-    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-fork-preview.yml@430995d590c2b1166a64c0b2e8c14f7f5f3623fb # main
+    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-fork-preview.yml@fbced38ae85b6b1ec07b8c225eeb4aa195535c2a # main
     with:
       build-workflow: ci-cd.yml
       pr-comment: true
@@ -67,7 +67,7 @@ jobs:
     if: github.repository == 'FOSSBilling/website' && github.event_name == 'schedule'
     permissions:
       pull-requests: read
-    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-fork-preview-cleanup.yml@430995d590c2b1166a64c0b2e8c14f7f5f3623fb # main
+    uses: FOSSBilling/.workflows/.github/workflows/cloudflare-fork-preview-cleanup.yml@fbced38ae85b6b1ec07b8c225eeb4aa195535c2a # main
     with:
       worker-name: website
     secrets:
