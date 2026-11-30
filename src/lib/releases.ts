@@ -1,3 +1,6 @@
+import { describeGitHubFailure, getGitHubHeaders } from './github.ts';
+import type { GitHubAppEnv } from './github.ts';
+
 export interface ReleasePayload {
   version: string;
   released_on: string;
@@ -9,33 +12,27 @@ export interface ReleasePayload {
 
 type Release = Omit<ReleasePayload, 'released_on'> & { released_on: Date };
 
-export const releaseNotesUrl =
-  'https://github.com/FOSSBilling/FOSSBilling/releases/latest';
+const githubReleasesUrl = 'https://github.com/FOSSBilling/FOSSBilling/releases';
+export const releaseNotesUrl = `${githubReleasesUrl}/latest`;
 
-// The feed includes changelogs as well as the metadata displayed on the site.
+// Release responses include changelogs as well as display metadata.
 const MAX_RELEASE_METADATA_BYTES = 1024 * 1024;
 const RELEASE_READ_CHUNK_BYTES = 16 * 1024;
-const MAX_RELEASE_ENTRIES = 256;
 const MAX_VERSION_LENGTH = 64;
 const MAX_RELEASE_DATE_LENGTH = 64;
 const MAX_PHP_VERSION_LENGTH = 32;
 // The exact URL allowlist and version limit also bound valid URLs.
 const MAX_DOWNLOAD_URL_LENGTH = 256;
 
-function isValidDownloadUrl(url: string, version: string): boolean {
-  // Bind the raw navigation target to this release's official artifact.
-  // A URL-safe tag prevents separators and URL syntax from entering the path.
-  if (!/^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(version)) {
-    return false;
-  }
-
-  const githubRelease = `https://github.com/FOSSBilling/FOSSBilling/releases/download/${version}`;
+function isValidReleaseTag(tag: string): boolean {
   return (
-    url === `${githubRelease}/FOSSBilling.zip` ||
-    url === `${githubRelease}/FOSSBilling-${version}.zip` ||
-    url ===
-      `https://download.fossbilling.org/releases/${version}/FOSSBilling-${version}.zip`
+    tag.length <= MAX_VERSION_LENGTH && /^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(tag)
   );
+}
+
+function githubReleaseAssetUrls(tag: string): string[] {
+  const prefix = `${githubReleasesUrl}/download/${tag}`;
+  return [`${prefix}/FOSSBilling-${tag}.zip`, `${prefix}/FOSSBilling.zip`];
 }
 
 function isReleasePayload(value: unknown): value is ReleasePayload {
@@ -46,7 +43,7 @@ function isReleasePayload(value: unknown): value is ReleasePayload {
   const release = value as Partial<ReleasePayload>;
   return (
     typeof release.version === 'string' &&
-    release.version.length <= MAX_VERSION_LENGTH &&
+    isValidReleaseTag(release.version) &&
     typeof release.released_on === 'string' &&
     release.released_on.length <= MAX_RELEASE_DATE_LENGTH &&
     typeof release.minimum_php_version === 'string' &&
@@ -57,7 +54,9 @@ function isReleasePayload(value: unknown): value is ReleasePayload {
     Number.isFinite(release.size_bytes) &&
     release.size_bytes >= 0 &&
     typeof release.is_prerelease === 'boolean' &&
-    isValidDownloadUrl(release.download_url, release.version)
+    (githubReleaseAssetUrls(release.version).includes(release.download_url) ||
+      release.download_url ===
+        `https://download.fossbilling.org/releases/${release.version}/FOSSBilling-${release.version}.zip`)
   );
 }
 
@@ -132,19 +131,88 @@ async function readReleaseMetadata(response: Response): Promise<unknown> {
   return JSON.parse(new TextDecoder().decode(bytes.subarray(0, bytesRead)));
 }
 
-export async function getLatestStableRelease(): Promise<Release | null> {
+export async function getGitHubLatestStableRelease(env: GitHubAppEnv): Promise<{
+  version: string;
+  downloadUrl: string | null;
+} | null> {
   try {
-    const response = await fetch('https://api.fossbilling.net/versions/v1', {
-      signal: AbortSignal.timeout(5000),
-      cf: {
-        cacheTtl: 300,
-        cacheEverything: true,
-        cacheTtlByStatus: {
-          '200-299': 300,
-          '500-599': 0,
+    // GitHub determines which tag and artifact the site can recommend.
+    const response = await fetch(
+      'https://api.github.com/repos/FOSSBilling/FOSSBilling/releases/latest',
+      {
+        headers: await getGitHubHeaders(env, 'contents'),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5000),
+        cf: { cacheTtlByStatus: { '200': 60, '300-599': -1 } },
+      },
+    );
+    if (!response.ok) {
+      console.error(
+        'Error fetching latest GitHub release:',
+        `HTTP ${response.status}`,
+      );
+      return null;
+    }
+
+    const data = await readReleaseMetadata(response);
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      !('tag_name' in data) ||
+      typeof data.tag_name !== 'string' ||
+      !isValidReleaseTag(data.tag_name) ||
+      !('draft' in data) ||
+      data.draft !== false ||
+      !('prerelease' in data) ||
+      data.prerelease !== false ||
+      !('assets' in data) ||
+      !Array.isArray(data.assets)
+    ) {
+      console.error('GitHub returned an invalid stable release');
+      return null;
+    }
+
+    const assets: unknown[] = data.assets;
+    const downloadUrl = githubReleaseAssetUrls(data.tag_name).find((url) =>
+      assets.some(
+        (asset) =>
+          asset &&
+          typeof asset === 'object' &&
+          'browser_download_url' in asset &&
+          asset.browser_download_url === url,
+      ),
+    );
+    return { version: data.tag_name, downloadUrl: downloadUrl ?? null };
+  } catch (error) {
+    console.error(
+      'Error fetching latest GitHub release:',
+      describeGitHubFailure(error),
+    );
+    return null;
+  }
+}
+
+export async function getLatestStableRelease(
+  env: GitHubAppEnv,
+): Promise<Release | null> {
+  const latest = await getGitHubLatestStableRelease(env);
+  if (!latest) return null;
+
+  try {
+    const response = await fetch(
+      `https://api.fossbilling.net/versions/v1/${latest.version}`,
+      {
+        signal: AbortSignal.timeout(5000),
+        cf: {
+          cacheTtl: 300,
+          cacheEverything: true,
+          cacheTtlByStatus: {
+            '200-299': 300,
+            '400-599': 0,
+          },
         },
       },
-    });
+    );
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
@@ -167,34 +235,15 @@ export async function getLatestStableRelease(): Promise<Release | null> {
 
     if (
       !('result' in data) ||
-      !data.result ||
-      typeof data.result !== 'object' ||
-      Array.isArray(data.result)
+      !isReleasePayload(data.result) ||
+      data.result.is_prerelease ||
+      data.result.version !== latest.version
     ) {
-      throw new Error('API returned an invalid release list');
+      return null;
     }
 
-    const entries = data.result as Record<string, unknown>;
-    let entryCount = 0;
-    let release: Release | null = null;
-
-    for (const key in entries) {
-      if (!Object.hasOwn(entries, key)) continue;
-      entryCount += 1;
-      if (entryCount > MAX_RELEASE_ENTRIES) {
-        throw new Error('API release metadata exceeds the release entry limit');
-      }
-
-      const candidate = entries[key];
-      if (!isReleasePayload(candidate) || candidate.is_prerelease) continue;
-
-      const date = parseReleaseDate(candidate.released_on);
-      if (date && (!release || date > release.released_on)) {
-        release = { ...candidate, released_on: date };
-      }
-    }
-
-    return release;
+    const date = parseReleaseDate(data.result.released_on);
+    return date ? { ...data.result, released_on: date } : null;
   } catch (error) {
     console.error('Error fetching releases:', error);
     return null;

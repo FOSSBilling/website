@@ -16,6 +16,12 @@ export default defineConfig({
   integrations: [sitemap()],
   vite: {
     plugins: [tailwindcss()],
+    environments: {
+      ssr: {
+        // Match the API build so Octokit selects its Node-compatible PEM support.
+        resolve: { conditions: ['node'] },
+      },
+    },
     optimizeDeps: { exclude: ['@resvg/resvg-js'] },
     ssr: {
       external: ['@resvg/resvg-js'],

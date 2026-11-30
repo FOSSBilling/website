@@ -3,11 +3,12 @@ import { Calendar, HardDrive } from '@lucide/astro';
 import { formatDate, formatBytes } from '@/lib/format';
 import { getLatestStableRelease } from '@/lib/releases';
 
-const release = await getLatestStableRelease();
+const { env } = await import('cloudflare:workers');
+const release = await getLatestStableRelease(env);
 ---
 
 {release && (
-  <stable-release-details data-download-url={release.download_url}>
+  <div>
     <div class="download-card-version">v{release.version}</div>
     <div class="download-card-meta">
       <span>
@@ -22,14 +23,10 @@ const release = await getLatestStableRelease();
     <div class="download-card-php">
       Requires PHP {release.minimum_php_version}+
     </div>
-  </stable-release-details>
+  </div>
 )}
 
 <style>
-  stable-release-details {
-    display: block;
-  }
-
   .download-card-version {
     font-size: 2rem;
     font-weight: 700;
