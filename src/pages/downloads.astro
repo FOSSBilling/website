@@ -37,7 +37,7 @@ import { releaseNotesUrl } from '../lib/releases';
         style="padding-top: 2rem; padding-bottom: 2rem;"
       >
         <div class="download-cards-grid">
-          <div class="download-card" data-stable-release>
+          <div class="download-card">
             <div class="download-card-header">
               <Download class="text-blue-600" />
               <h2>Latest Release</h2>
@@ -45,11 +45,7 @@ import { releaseNotesUrl } from '../lib/releases';
             <p class="download-card-description">
               Recommended for regular use.
             </p>
-            <a
-              href="/downloads/stable/"
-              class="download-card-button"
-              data-stable-download
-            >
+            <a href="/downloads/stable/" class="download-card-button">
               <Download />
               Download Latest Release
             </a>
@@ -133,20 +129,6 @@ import { releaseNotesUrl } from '../lib/releases';
     </div>
   </div>
 </Base>
-
-<script>
-  class StableReleaseDetails extends HTMLElement {
-    connectedCallback() {
-      const link = this.closest(
-        '[data-stable-release]',
-      )?.querySelector<HTMLAnchorElement>('[data-stable-download]');
-      const url = this.dataset.downloadUrl;
-      if (link && url) link.href = url;
-    }
-  }
-
-  customElements.define('stable-release-details', StableReleaseDetails);
-</script>
 
 <style>
   .download-cards-grid {

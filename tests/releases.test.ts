@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { formatDate } from '../src/lib/format.ts';
-import { getLatestStableRelease } from '../src/lib/releases.ts';
+import {
+  getGitHubLatestStableRelease,
+  getLatestStableRelease,
+} from '../src/lib/releases.ts';
 import type { ReleasePayload } from '../src/lib/releases.ts';
 import { GET as redirectToStable } from '../src/pages/downloads/stable.ts';
 
@@ -11,6 +14,11 @@ afterEach(() => {
 });
 const version = '0.8.8';
 const github = `https://github.com/FOSSBilling/FOSSBilling/releases/download/${version}`;
+const versionsApi = 'https://api.fossbilling.net/versions/v1';
+const githubLatestApi =
+  'https://api.github.com/repos/FOSSBilling/FOSSBilling/releases/latest';
+const githubLatestPage =
+  'https://github.com/FOSSBilling/FOSSBilling/releases/latest';
 const fixture = (
   download_url: string,
   overrides: Partial<ReleasePayload> = {},
@@ -23,16 +31,37 @@ const fixture = (
   is_prerelease: false,
   ...overrides,
 });
-function mockReleases(...releases: ReleasePayload[]) {
-  globalThis.fetch = async () =>
-    Response.json({
-      error_code: 0,
-      result: Object.fromEntries(releases.map((r, i) => [i, r])),
-    });
+function githubRelease(tag: string, ...assetUrls: string[]) {
+  return Response.json({
+    tag_name: tag,
+    draft: false,
+    prerelease: false,
+    assets: assetUrls.map((browser_download_url) => ({ browser_download_url })),
+  });
+}
+
+function mockReleaseFetch(
+  details: (url: string) => Response,
+  latest = () => githubRelease(version, `${github}/FOSSBilling.zip`),
+) {
+  globalThis.fetch = async (url, options) => {
+    if (url === githubLatestApi) {
+      assert.equal(options?.redirect, 'manual');
+      return latest();
+    }
+    return details(String(url));
+  };
+}
+
+function releaseDetails(release: ReleasePayload) {
+  return Response.json({ error_code: 0, result: release });
+}
+
+function mockReleaseDetails(release: ReleasePayload) {
+  mockReleaseFetch(() => releaseDetails(release));
 }
 
 const maxMetadataBytes = 1024 * 1024;
-const maxReleaseEntries = 256;
 const stableRelease = fixture(`${github}/FOSSBilling.zip`);
 const expectedStableRelease = {
   ...stableRelease,
@@ -50,10 +79,12 @@ test('cancels an oversized declared body before reading it', async (t) => {
     pull,
     cancel,
   });
-  globalThis.fetch = async () =>
-    new Response(body, {
-      headers: { 'Content-Length': String(maxMetadataBytes + 1) },
-    });
+  mockReleaseFetch(
+    () =>
+      new Response(body, {
+        headers: { 'Content-Length': String(maxMetadataBytes + 1) },
+      }),
+  );
 
   assert.equal(await getLatestStableRelease(), null);
   assert.equal(pull.mock.callCount(), 0);
@@ -64,26 +95,28 @@ test('cancels an oversized declared body before reading it', async (t) => {
 function releaseBodyAtByteLimit(): string {
   const json = JSON.stringify({
     error_code: 0,
-    result: { stable: stableRelease },
+    result: stableRelease,
     note: 'café',
   });
   return json + ' '.repeat(maxMetadataBytes - Buffer.byteLength(json));
 }
 
 test('accepts a release response at the exact decoded-byte limit', async () => {
-  globalThis.fetch = async () => new Response(releaseBodyAtByteLimit());
+  mockReleaseFetch(() => new Response(releaseBodyAtByteLimit()));
 
   assert.deepEqual(await getLatestStableRelease(), expectedStableRelease);
 });
 
 test('uses the decoded byte count when Content-Length describes an encoded body', async () => {
-  globalThis.fetch = async () =>
-    new Response(releaseBodyAtByteLimit(), {
-      headers: {
-        'Content-Encoding': 'gzip',
-        'Content-Length': String(maxMetadataBytes + 1),
-      },
-    });
+  mockReleaseFetch(
+    () =>
+      new Response(releaseBodyAtByteLimit(), {
+        headers: {
+          'Content-Encoding': 'gzip',
+          'Content-Length': String(maxMetadataBytes + 1),
+        },
+      }),
+  );
 
   assert.deepEqual(await getLatestStableRelease(), expectedStableRelease);
 });
@@ -106,10 +139,12 @@ for (const declaredLength of [undefined, '1']) {
       },
       cancel,
     });
-    globalThis.fetch = async () =>
-      new Response(body, {
-        headers: declaredLength ? { 'Content-Length': declaredLength } : {},
-      });
+    mockReleaseFetch(
+      () =>
+        new Response(body, {
+          headers: declaredLength ? { 'Content-Length': declaredLength } : {},
+        }),
+    );
 
     assert.equal(await getLatestStableRelease(), null);
     assert.equal(cancel.mock.callCount(), 1);
@@ -117,44 +152,15 @@ for (const declaredLength of [undefined, '1']) {
   });
 }
 
-test('accepts the maximum release count and rejects one additional entry', async (t) => {
-  const logError = t.mock.method(console, 'error', () => {});
-  const releases = Array.from(
-    { length: maxReleaseEntries },
-    () => stableRelease,
-  );
-  mockReleases(...releases);
-  assert.deepEqual(await getLatestStableRelease(), expectedStableRelease);
-
-  mockReleases(...releases, fixture('invalid URL'));
-  assert.equal(await getLatestStableRelease(), null);
-  assert.match(
-    String(logError.mock.calls[0].arguments[1]),
-    /release entry limit/,
-  );
-});
-
-const longVersion = '9'.repeat(65);
 const overlongFields = {
-  version: {
-    version: longVersion,
-    download_url: `https://github.com/FOSSBilling/FOSSBilling/releases/download/${longVersion}/FOSSBilling.zip`,
-  },
   released_on: { released_on: `2026-02-01T00:00:00.${'0'.repeat(44)}Z` },
   minimum_php_version: { minimum_php_version: '8'.repeat(33) },
 };
 
 for (const [field, overrides] of Object.entries(overlongFields)) {
-  test(`skips releases with an overlong ${field}`, async () => {
-    mockReleases(
-      fixture(stableRelease.download_url, {
-        released_on: '2026-02-01',
-        ...overrides,
-      }),
-      stableRelease,
-    );
-
-    assert.deepEqual(await getLatestStableRelease(), expectedStableRelease);
+  test(`rejects release details with an overlong ${field}`, async () => {
+    mockReleaseDetails({ ...stableRelease, ...overrides });
+    assert.equal(await getLatestStableRelease(), null);
   });
 }
 
@@ -165,7 +171,7 @@ for (const url of [
 ]) {
   test(`accepts official release asset: ${url}`, async () => {
     const release = fixture(url);
-    mockReleases(release);
+    mockReleaseDetails(release);
     assert.deepEqual(await getLatestStableRelease(), {
       ...release,
       released_on: new Date(release.released_on),
@@ -200,32 +206,14 @@ for (const url of [
   'not a URL',
 ]) {
   test(`rejects untrusted release asset: ${JSON.stringify(url)}`, async () => {
-    mockReleases(fixture(url));
+    mockReleaseDetails(fixture(url));
     assert.equal(await getLatestStableRelease(), null);
   });
 }
 
-test('filters an attacker release and a prerelease while preserving the legitimate stable metadata', async () => {
-  const stable = fixture(`${github}/FOSSBilling.zip`);
-  mockReleases(
-    fixture(
-      'https://github.com/attacker/repo/releases/download/9.9.9/FOSSBilling.zip',
-      { version: '9.9.9', released_on: '2026-03-01' },
-    ),
-    fixture(
-      'https://github.com/FOSSBilling/FOSSBilling/releases/download/0.9.0-beta.1/FOSSBilling.zip',
-      {
-        version: '0.9.0-beta.1',
-        released_on: '2026-02-01',
-        is_prerelease: true,
-      },
-    ),
-    stable,
-  );
-  assert.deepEqual(await getLatestStableRelease(), {
-    ...stable,
-    released_on: new Date(stable.released_on),
-  });
+test('rejects matching release details marked as a prerelease', async () => {
+  mockReleaseDetails({ ...stableRelease, is_prerelease: true });
+  assert.equal(await getLatestStableRelease(), null);
 });
 
 for (const unsafeVersion of [
@@ -236,21 +224,25 @@ for (const unsafeVersion of [
   '0.8.8%2f..',
   '0.8.8?foo',
   '0.8.8#foo',
+  '9'.repeat(65),
 ]) {
-  test(`rejects unsafe version: ${unsafeVersion}`, async () => {
-    mockReleases(
-      fixture(
+  test(`rejects unsafe GitHub tag: ${unsafeVersion}`, async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const details = t.mock.fn(() => releaseDetails(stableRelease));
+    mockReleaseFetch(details, () =>
+      githubRelease(
+        unsafeVersion,
         `https://github.com/FOSSBilling/FOSSBilling/releases/download/${unsafeVersion}/FOSSBilling.zip`,
-        { version: unsafeVersion },
       ),
     );
     assert.equal(await getLatestStableRelease(), null);
+    assert.equal(details.mock.callCount(), 0);
   });
 }
 
 test('logs API errors and returns no release', async (t) => {
   const logError = t.mock.method(console, 'error', () => {});
-  globalThis.fetch = async () => Response.json({ error_code: 7, result: null });
+  mockReleaseFetch(() => Response.json({ error_code: 7, result: null }));
 
   assert.equal(await getLatestStableRelease(), null);
   assert.equal(logError.mock.callCount(), 1);
@@ -260,63 +252,105 @@ test('logs API errors and returns no release', async (t) => {
   );
 });
 
-test('selects the newest published stable release from an unordered feed', async () => {
-  const oldest = fixture(`${github}/FOSSBilling.zip`);
-  const newest = fixture(
-    'https://github.com/FOSSBilling/FOSSBilling/releases/download/0.8.9/FOSSBilling-0.8.9.zip',
-    { version: '0.8.9', released_on: '2026-02-01T00:00:00Z' },
-  );
-  const undated = fixture(`${github}/FOSSBilling.zip`, {
-    released_on: 'unknown',
-  });
-
-  mockReleases(undated, newest, oldest);
-  assert.deepEqual(await getLatestStableRelease(), {
-    ...newest,
-    released_on: new Date(newest.released_on),
-  });
-});
-
-test('skips impossible calendar dates and formats the selected release in UTC', async () => {
-  const valid = fixture(`${github}/FOSSBilling.zip`, {
+test('rejects impossible calendar dates and formats valid dates in UTC', async () => {
+  mockReleaseDetails({
+    ...stableRelease,
     released_on: '2024-02-29T23:30:00-01:00',
   });
+  const release = await getLatestStableRelease();
+  assert.ok(release);
+  assert.equal(formatDate(release.released_on), '1 March 2024');
 
   for (const released_on of ['2024-02-31', '2024-02-31T12:00:00Z']) {
-    mockReleases(
-      valid,
-      fixture(
-        'https://github.com/FOSSBilling/FOSSBilling/releases/download/0.8.9/FOSSBilling.zip',
-        { version: '0.8.9', released_on },
-      ),
-    );
-
-    const release = await getLatestStableRelease();
-    assert.ok(release);
-    assert.equal(release.version, valid.version);
-    assert.equal(formatDate(release.released_on), '1 March 2024');
+    mockReleaseDetails({ ...stableRelease, released_on });
+    assert.equal(await getLatestStableRelease(), null);
   }
 });
 
-test('redirects stable downloads to the validated release asset', async () => {
-  const release = fixture(`${github}/FOSSBilling.zip`);
-  mockReleases(release);
+const current = fixture(
+  'https://github.com/FOSSBilling/FOSSBilling/releases/download/0.8.9/FOSSBilling-0.8.9.zip',
+  { version: '0.8.9', released_on: '2026-10-23' },
+);
+const historical = fixture(
+  'https://download.fossbilling.org/releases/0.8.0/FOSSBilling-0.8.0.zip',
+  { version: '0.8.0', released_on: '2099-01-01' },
+);
+
+test('keeps the latest redirect on GitHub and rejects future-dated details for a superseded tag', async (t) => {
+  const details = t.mock.fn((_url: string) => releaseDetails(historical));
+  mockReleaseFetch(details, () =>
+    githubRelease(current.version, current.download_url),
+  );
   const response = await redirectToStable();
 
   assert.equal(response.status, 302);
-  assert.equal(response.headers.get('Location'), release.download_url);
+  assert.equal(response.headers.get('Location'), current.download_url);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.equal(details.mock.callCount(), 0);
+  assert.equal(await getLatestStableRelease(), null);
+  assert.deepEqual(
+    details.mock.calls.map((call) => call.arguments),
+    [[`${versionsApi}/${current.version}`]],
+  );
+});
+
+test('requests and returns details for the tag selected by GitHub', async () => {
+  mockReleaseFetch(
+    (url) => {
+      assert.equal(url, `${versionsApi}/${current.version}`);
+      return releaseDetails(current);
+    },
+    () => githubRelease(current.version, current.download_url),
+  );
+  assert.deepEqual(await getLatestStableRelease(), {
+    ...current,
+    released_on: new Date(current.released_on),
+  });
+});
+
+test('resolves the banner version and the unversioned asset independently of release details', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const details = t.mock.fn(() => new Response(null, { status: 503 }));
+  mockReleaseFetch(details);
+
+  assert.equal((await getGitHubLatestStableRelease())?.version, version);
+  const response = await redirectToStable();
+
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get('Location'), `${github}/FOSSBilling.zip`);
+  assert.equal(details.mock.callCount(), 0);
+  assert.equal(await getLatestStableRelease(), null);
+  assert.equal(details.mock.callCount(), 1);
+});
+
+test('redirects to the GitHub release page when the independent lookup fails', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  mockReleaseFetch(
+    () => releaseDetails(current),
+    () => new Response(null, { status: 503 }),
+  );
+  const response = await redirectToStable();
+
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get('Location'), githubLatestPage);
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
 });
 
-test('redirects to the GitHub release page when release metadata is unavailable', async (t) => {
-  t.mock.method(console, 'error', () => {});
-  globalThis.fetch = async () =>
-    Response.json({ error_code: 503, result: null }, { status: 503 });
+test('falls back when GitHub has no allowed asset bound to the latest tag', async () => {
+  mockReleaseFetch(
+    () => releaseDetails(current),
+    () =>
+      githubRelease(
+        current.version,
+        `${github}/FOSSBilling.zip`,
+        current.download_url.replace(
+          '/FOSSBilling/FOSSBilling/',
+          '/other/FOSSBilling/',
+        ),
+      ),
+  );
   const response = await redirectToStable();
 
   assert.equal(response.status, 302);
-  assert.equal(
-    response.headers.get('Location'),
-    'https://github.com/FOSSBilling/FOSSBilling/releases/latest',
-  );
+  assert.equal(response.headers.get('Location'), githubLatestPage);
 });
