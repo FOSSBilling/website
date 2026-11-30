@@ -1,4 +1,3 @@
-import { createPrivateKey } from 'node:crypto';
 import { createAppAuth } from '@octokit/auth-app';
 import { request } from '@octokit/request';
 
@@ -32,7 +31,7 @@ let cached:
       clientId: string;
       installationId: string;
       privateKey: string;
-      authenticate?: ReturnType<typeof createAppAuth>;
+      authenticate: ReturnType<typeof createAppAuth>;
       retryAfter: Record<GitHubReadPermission, number>;
     }
   | undefined;
@@ -91,6 +90,12 @@ async function getInstallationToken(
       clientId,
       installationId,
       privateKey,
+      authenticate: createAppAuth({
+        appId: clientId,
+        installationId,
+        privateKey,
+        request: appRequest,
+      }),
       retryAfter: { metadata: 0, contents: 0 },
     };
   }
@@ -98,18 +103,6 @@ async function getInstallationToken(
   if (app.retryAfter[permission] > Date.now()) return;
 
   try {
-    if (!app.authenticate) {
-      // Octokit's Worker build needs PKCS#8, and GitHub also issues PKCS#1 PEMs.
-      const signingKey = createPrivateKey(
-        privateKey.replaceAll('\\n', '\n'),
-      ).export({ format: 'pem', type: 'pkcs8' });
-      app.authenticate = createAppAuth({
-        appId: clientId,
-        installationId,
-        privateKey: signingKey,
-        request: appRequest,
-      });
-    }
     const { token } = await app.authenticate({
       type: 'installation',
       repositoryNames: [repository],
