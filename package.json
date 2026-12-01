@@ -23,7 +23,7 @@
     "@octokit/request": "10.0.16",
     "@tailwindcss/vite": "^4.3.2",
     "astro": "^7.0.7",
-    "satori": "^0.63.0",
+    "satori": "^0.64.3",
     "tailwindcss": "^4.3.2"
   },
   "devDependencies": {
