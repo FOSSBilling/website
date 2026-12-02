@@ -1,6 +1,6 @@
 import { bindings, defineConfig } from 'cf/config';
 
-export default defineConfig(({ isPreview }) => ({
+export default defineConfig(({ isPreview, mode }) => ({
   worker: {
     name: 'website',
     compatibilityDate: '2026-11-24',
@@ -36,6 +36,13 @@ export default defineConfig(({ isPreview }) => ({
     ],
     env: {
       ASSETS: bindings.assets(),
+      // The Vite plugin loads .dev.vars values for declared secret bindings.
+      ...(!isPreview &&
+        mode === 'development' && {
+          GITHUB_APP_CLIENT_ID: bindings.secret(),
+          GITHUB_APP_INSTALLATION_ID: bindings.secret(),
+          GITHUB_APP_PRIVATE_KEY: bindings.secret(),
+        }),
     },
   },
 }));
