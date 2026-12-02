@@ -20,7 +20,7 @@
     "@astrojs/sitemap": "^3.7.3",
     "@lucide/astro": "^1.24.0",
     "@octokit/auth-app": "8.3.1",
-    "@octokit/request": "10.0.16",
+    "@octokit/request": "10.0.19",
     "@tailwindcss/vite": "^4.3.2",
     "astro": "^7.0.7",
     "satori": "^0.64.3",
@@ -28,7 +28,7 @@
   },
   "devDependencies": {
     "@astrojs/cloudflare": "15.0.0-beta.6",
-    "@cloudflare/vite-plugin": "2.0.0-rc.6",
+    "@cloudflare/vite-plugin": "2.0.0-rc.7",
     "@resvg/resvg-js": "2.6.2",
     "@types/node": "26.6.11",
     "cf": "1.0.0-rc.6",
