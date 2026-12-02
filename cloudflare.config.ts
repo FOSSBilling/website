@@ -8,7 +8,7 @@ export default defineConfig(({ isPreview, mode }) => ({
     workersDev: false,
     previewUrls: false,
     observability: {
-      ...(isPreview && { enabled: true }),
+      enabled: true,
       redactQueryString: true,
       logs: {
         enabled: true,

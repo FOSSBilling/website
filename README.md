@@ -13,7 +13,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:4321`. GitHub App credentials are optional for local development. To authenticate the star counter, copy [`.dev.vars.example`](./.dev.vars.example) to `.dev.vars` and fill in the three values.
+Open `http://localhost:4321`. GitHub App credentials are optional for local development. To authenticate GitHub requests, copy [`.dev.vars.example`](./.dev.vars.example) to `.dev.vars` and fill in the three values.
 
 Run `npm run format:check`, `npm run check`, `npm test`, and `npm run build` to validate changes. See [package.json](./package.json) for all scripts.
 
@@ -29,7 +29,9 @@ Worker settings live in [cloudflare.config.ts](./cloudflare.config.ts). Keep Clo
 
 ### GitHub App authentication
 
-The website uses the **FOSSBilling Integrations** GitHub App for `FOSSBilling/FOSSBilling`. Star counts request read-only Metadata access, and release lookups request read-only Contents access. In the production Worker and Previews Base, set `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY` as secrets. Use separate PEM keys from the same App for local development, previews, and production. Requests use public GitHub access if the Worker cannot mint an installation token.
+The website uses the **FOSSBilling Integrations** GitHub App for `FOSSBilling/FOSSBilling`. Star counts request read-only Metadata access, and release lookups request read-only Contents access. Requests use public GitHub access if the Worker cannot mint an installation token.
+
+In the production Worker and Previews Base, set `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY` as secrets. Use separate PEM keys from the same App for local development, previews, and production. Cloudflare copies Base secrets when it creates a Preview. Update existing Previews separately when rotating their secrets.
 
 ## Licensing
 
