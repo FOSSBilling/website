@@ -32,7 +32,7 @@
     "@resvg/resvg-js": "2.6.2",
     "@types/node": "26.6.11",
     "cf": "1.0.0-rc.7",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "prettier-plugin-astro": "1.1.2",
     "typescript": "6.0.3"
   },
