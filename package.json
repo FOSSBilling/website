@@ -27,7 +27,7 @@
     "tailwindcss": "^4.3.2"
   },
   "devDependencies": {
-    "@astrojs/cloudflare": "15.0.0-beta.6",
+    "@astrojs/cloudflare": "15.0.0",
     "@cloudflare/vite-plugin": "2.0.3",
     "@resvg/resvg-js": "2.6.2",
     "@types/node": "26.6.12",
