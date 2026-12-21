@@ -28,7 +28,7 @@
   },
   "devDependencies": {
     "@astrojs/cloudflare": "15.0.0",
-    "@cloudflare/vite-plugin": "2.1.1",
+    "@cloudflare/vite-plugin": "2.2.0",
     "@resvg/resvg-js": "2.6.2",
     "@types/node": "26.6.12",
     "cf": "1.1.0",
